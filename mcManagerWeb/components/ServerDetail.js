@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import FileManager from './FileManager';
+import ForgeVersionSelect from './ForgeVersionSelect';
 import ModsManager from './ModsManager';
 import PlayerManager from './PlayerManager';
 import { useConfig } from '../lib/config-context';
@@ -351,6 +352,7 @@ export default function ServerDetail({ server, onUpdate, onDelete, socket }) {
       name: server.name,
       subdomain: server.subdomain || '',
       minecraftVersion: server.minecraftVersion || 'latest',
+      forgeVersion: server.forgeVersion || '',
       serverType: server.serverType || 'paper',
       javaVersion: server.javaVersion || '21',
       maxRam: server.maxRam,
@@ -440,6 +442,7 @@ export default function ServerDetail({ server, onUpdate, onDelete, socket }) {
         name: editedServer.name,
         subdomain: editedServer.subdomain,
         minecraftVersion: editedServer.minecraftVersion,
+        forgeVersion: editedServer.serverType === 'forge' ? (editedServer.forgeVersion || '') : '',
         serverType: editedServer.serverType,
         javaVersion: editedServer.javaVersion,
         maxRam: editedServer.maxRam,
@@ -670,6 +673,21 @@ export default function ServerDetail({ server, onUpdate, onDelete, socket }) {
                     <div className="value">{server.minecraftVersion || 'latest'}</div>
                   )}
                 </div>
+                {(isEditing ? editedServer.serverType : server.serverType) === 'forge' && (
+                  <div className="detail-item">
+                    <label>Forge Version</label>
+                    {isEditing ? (
+                      <ForgeVersionSelect
+                        className="value-input"
+                        minecraftVersion={editedServer.minecraftVersion}
+                        value={editedServer.forgeVersion}
+                        onChange={(v) => setEditedServer({...editedServer, forgeVersion: v})}
+                      />
+                    ) : (
+                      <div className="value">{server.forgeVersion || server.modpack?.forgeVersion || 'automatica'}</div>
+                    )}
+                  </div>
+                )}
                 <div className="detail-item">
                   <label>RAM Min</label>
                   {isEditing ? (

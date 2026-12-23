@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { useConfig } from '../lib/config-context';
+import ForgeVersionSelect from './ForgeVersionSelect';
 import { normalizeSubdomain } from '../lib/utils';
 import { RAM_OPTIONS } from '../lib/constants';
 import { Plus, Trash2, Globe, Wifi, Search, Package, X } from 'lucide-react';
@@ -13,6 +14,7 @@ function CreateServerModal({ onClose, onCreate }) {
     subdomain: '',
     serverType: 'paper',
     minecraftVersion: 'latest',
+    forgeVersion: '',
     javaVersion: '21',
     maxRam: 2048,
     minRam: 1024,
@@ -512,6 +514,17 @@ function CreateServerModal({ onClose, onCreate }) {
                   ))}
                 </select>
               </div>
+
+              {formData.serverType === 'forge' && (
+                <div className="form-group">
+                  <label>Versione Forge</label>
+                  <ForgeVersionSelect
+                    minecraftVersion={formData.minecraftVersion}
+                    value={formData.forgeVersion}
+                    onChange={v => setFormData({...formData, forgeVersion: v})}
+                  />
+                </div>
+              )}
             </>
           )}
 

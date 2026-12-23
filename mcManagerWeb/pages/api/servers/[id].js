@@ -24,7 +24,7 @@ export default async function handler(req, res) {
       await saveConfig(config);
 
       // Rigenera il docker-compose se sono cambiate proprietà che lo influenzano
-      const needsRegenerate = ['subdomain', 'name', 'serverType', 'javaVersion', 'minecraftVersion', 'maxRam', 'minRam', 'additionalPorts', 'javaArgs', 'autopause', 'modpack']
+      const needsRegenerate = ['subdomain', 'name', 'serverType', 'javaVersion', 'minecraftVersion', 'forgeVersion', 'maxRam', 'minRam', 'additionalPorts', 'javaArgs', 'autopause', 'modpack']
         .some(key => updates[key] !== undefined);
       let restarted = false;
       if (needsRegenerate) {
