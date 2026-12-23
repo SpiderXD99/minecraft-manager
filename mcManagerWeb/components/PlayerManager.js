@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import {
   RefreshCw, Search, Users, Heart, Utensils, MapPin, Star,
   Shield, ShieldOff, UserX, Ban, UserPlus, UserMinus,
-  Swords, Skull, Clock, Footprints, Package, ChevronDown, ChevronUp, X
+  Swords, Skull, Clock, Footprints, Package, ChevronDown, ChevronUp, X, ArrowRightLeft
 } from 'lucide-react';
 
 export default function PlayerManager({ serverId }) {
@@ -19,6 +19,57 @@ export default function PlayerManager({ serverId }) {
   const [expandedSections, setExpandedSections] = useState({
     stats: true, inventory: true, enderChest: false, advancements: false
   });
+
+  const [mig, setMig] = useState({ open: false, name: '', target: '', direction: 'online-to-offline', overwrite: false, pets: true, busy: false, result: null });
+
+  const [backups, setBackups] = useState([]);
+
+  const loadBackups = async () => {
+    try {
+      const res = await fetch(`/api/servers/${serverId}/migrate-player`);
+      if (res.ok) setBackups((await res.json()).backups || []);
+    } catch {}
+  };
+
+  const backupAction = async (action, backupId) => {
+    if (action === 'restore' && !confirm('Ripristinare questo backup? I dati dei giocatori tornano allo stato precedente alla migrazione.')) return;
+    if (action === 'delete-backup' && !confirm('Eliminare definitivamente questo backup?')) return;
+    setMig(m => ({ ...m, busy: true, result: null }));
+    try {
+      const res = await fetch(`/api/servers/${serverId}/migrate-player`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, backupId })
+      });
+      const data = await res.json();
+      setMig(m => ({ ...m, busy: false, result: res.ok
+        ? { ok: true, notice: action === 'restore' ? 'Backup ripristinato' : 'Backup eliminato' }
+        : { ok: false, error: data.error } }));
+      if (res.ok && action === 'restore') loadPlayers();
+    } catch (e) {
+      setMig(m => ({ ...m, busy: false, result: { ok: false, error: e.message } }));
+    }
+    loadBackups();
+  };
+
+  const runMigration = async (dryRun) => {
+    setMig(m => ({ ...m, busy: true, result: null }));
+    try {
+      const res = await fetch(`/api/servers/${serverId}/migrate-player`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          playerName: mig.name.trim(), targetName: mig.target.trim() || undefined,
+          direction: mig.direction, overwrite: mig.overwrite, migratePets: mig.pets, dryRun
+        })
+      });
+      const data = await res.json();
+      setMig(m => ({ ...m, busy: false, result: { ok: res.ok, dryRun, ...data } }));
+      if (res.ok && !dryRun) { loadPlayers(); loadBackups(); }
+    } catch (e) {
+      setMig(m => ({ ...m, busy: false, result: { ok: false, error: e.message } }));
+    }
+  };
 
   useEffect(() => {
     loadPlayers();
@@ -252,9 +303,59 @@ export default function PlayerManager({ serverId }) {
         <button className="btn btn-sm btn-secondary" onClick={loadPlayers} disabled={loading}>
           <RefreshCw size={14} className={loading ? 'spin' : ''} /> Aggiorna
         </button>
+        <button className="btn btn-sm btn-secondary" onClick={() => { setMig(m => ({ ...m, open: !m.open })); loadBackups(); }}>
+          <ArrowRightLeft size={14} /> Migra account
+        </button>
       </div>
 
-      <div className="pm-container">
+      {mig.open && (
+        <div className="pm-migrate" style={{ padding: 12, margin: '8px 0', border: '1px solid var(--border, #444)', borderRadius: 8, display: 'grid', gap: 8 }}>
+          <strong>Trasferisci dati giocatore tra account online e offline</strong>
+          <small>Copia playerdata, advancements e stats (e ops/whitelist) dal UUID di origine a quello di destinazione. Funziona anche a server acceso, se i giocatori coinvolti non sono connessi.</small>
+          <select value={mig.direction} onChange={e => setMig(m => ({ ...m, direction: e.target.value, result: null }))}>
+            <option value="online-to-offline">Online (premium) → Offline</option>
+            <option value="offline-to-online">Offline → Online (premium)</option>
+          </select>
+          <input placeholder="Nome account di origine" value={mig.name} onChange={e => setMig(m => ({ ...m, name: e.target.value, result: null }))} />
+          <input placeholder="Nome account di destinazione (vuoto = uguale)" value={mig.target} onChange={e => setMig(m => ({ ...m, target: e.target.value, result: null }))} />
+          <label><input type="checkbox" checked={mig.overwrite} onChange={e => setMig(m => ({ ...m, overwrite: e.target.checked }))} /> Sovrascrivi se esistono già dati (crea .bak)</label>
+          <label><input type="checkbox" checked={mig.pets} onChange={e => setMig(m => ({ ...m, pets: e.target.checked }))} /> Migra anche gli animali domestici (cani, gatti, cavalli… — richiede server fermo)</label>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button className="btn btn-sm btn-secondary" disabled={mig.busy || !mig.name.trim()} onClick={() => runMigration(true)}>Anteprima</button>
+            <button className="btn btn-sm btn-primary" disabled={mig.busy || !mig.name.trim()} onClick={() => runMigration(false)}>Migra</button>
+          </div>
+          {mig.result && (
+            <div style={{ fontSize: 13 }}>
+              {mig.result.error && <div style={{ color: '#e55' }}>{mig.result.error}</div>}
+              {mig.result.from && <div>UUID origine: <code>{mig.result.from}</code><br />UUID destinazione: <code>{mig.result.to}</code></div>}
+              {mig.result.files?.map(f => (
+                <div key={f.label}>{f.label}: {f.sourceExists ? 'trovato' : 'assente'}{f.targetExists ? ' (destinazione già presente)' : ''}</div>
+              ))}
+              {mig.result.pets && mig.pets && mig.result.pets.total > 0 && (
+                <div>Animali domestici: {mig.result.pets.total} trovati
+                  {mig.result.success && mig.result.pets.migrated > 0 && ` — ${mig.result.pets.migrated} migrati`}</div>
+              )}
+              {mig.result.pets?.skippedReason && <div style={{ color: '#e5a53a' }}>{mig.result.pets.skippedReason}</div>}
+              {mig.result.success && <div style={{ color: '#4c4' }}>Migrazione completata: {mig.result.copied.join(', ')}{mig.result.extras?.length ? ` + ${mig.result.extras.join(', ')}` : ''}. Backup creato.</div>}
+              {mig.result.notice && <div style={{ color: '#4c4' }}>{mig.result.notice}</div>}
+            </div>
+          )}
+          <strong style={{ marginTop: 6 }}>Backup migrazioni</strong>
+          {backups.length === 0 && <small>Nessun backup.</small>}
+          {backups.map(b => (
+            <div key={b.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+              <span style={{ flex: 1 }}>
+                {formatDate(b.createdAt)} — {b.fromName} → {b.toName} ({b.entries?.length || 0} file)
+                {b.restoredAt && <em> · ripristinato {formatDate(b.restoredAt)}</em>}
+              </span>
+              <button className="btn btn-sm btn-secondary" disabled={mig.busy || !!b.restoredAt} onClick={() => backupAction('restore', b.id)}>Ripristina</button>
+              <button className="btn btn-sm btn-secondary" disabled={mig.busy} onClick={() => backupAction('delete-backup', b.id)}><X size={12} /></button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className={`pm-container ${selectedPlayer ? 'pm-has-selection' : ''}`}>
         {/* Player List */}
         <div className="pm-player-list">
           {loading && players.length === 0 ? (
@@ -293,6 +394,9 @@ export default function PlayerManager({ serverId }) {
         {/* Player Detail */}
         {selectedPlayer && (
           <div className="pm-detail-panel">
+            <button className="btn btn-sm btn-secondary pm-back" onClick={() => { setSelectedPlayer(null); setPlayerDetail(null); }}>
+              ← Giocatori
+            </button>
             {detailLoading ? (
               <div className="pm-detail-loading">Caricamento dati giocatore...</div>
             ) : playerDetail ? (

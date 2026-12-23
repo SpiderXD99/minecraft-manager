@@ -1,5 +1,6 @@
 const fs = require('fs').promises;
 const path = require('path');
+const { playerDir, hasPlayerData } = require('../../../../../lib/player-dirs');
 const { readConfig, sendCommand, isServerRunning, getServerLogs, SERVERS_DIR } = require('../../../../../lib/docker-server-manager');
 
 // UUID without dashes to with dashes
@@ -53,11 +54,7 @@ async function findWorldDir(serverId) {
   const candidates = ['world', 'world_the_overworld'];
 
   for (const name of candidates) {
-    const playerDataDir = path.join(serverDir, name, 'playerdata');
-    try {
-      await fs.access(playerDataDir);
-      return name;
-    } catch {}
+    if (await hasPlayerData(path.join(serverDir, name))) return name;
   }
 
   // Try to find any directory with playerdata
@@ -65,11 +62,7 @@ async function findWorldDir(serverId) {
     const entries = await fs.readdir(serverDir, { withFileTypes: true });
     for (const entry of entries) {
       if (entry.isDirectory()) {
-        const playerDataDir = path.join(serverDir, entry.name, 'playerdata');
-        try {
-          await fs.access(playerDataDir);
-          return entry.name;
-        } catch {}
+        if (await hasPlayerData(path.join(serverDir, entry.name))) return entry.name;
       }
     }
   } catch {}
@@ -146,7 +139,7 @@ export default async function handler(req, res) {
   if (req.method === 'GET') {
     try {
       const worldDir = await findWorldDir(serverId);
-      const playerDataDir = path.join(SERVERS_DIR, serverId, 'minecraft-server', worldDir, 'playerdata');
+      const playerDataDir = await playerDir(path.join(SERVERS_DIR, serverId, 'minecraft-server', worldDir), 'playerdata');
 
       // List all .dat files
       let datFiles = [];

@@ -1,6 +1,6 @@
 const { v4: uuidv4 } = require('uuid');
 const { readConfig, saveConfig, isServerRunning, generateDockerCompose } = require('../../../lib/docker-server-manager');
-const { updateDockerComposeMappings } = require('../../../lib/mc-router-config');
+const { syncRoute } = require('../../../lib/mc-router-config');
 const { normalizeSubdomain } = require('../../../lib/utils');
 
 // Tutti i server usano la porta 25565 internamente
@@ -56,8 +56,8 @@ export default async function handler(req, res) {
       config.push(newServer);
       await saveConfig(config);
 
-      // Aggiorna configurazione mc-router
-      await updateDockerComposeMappings(config);
+      // Aggiunge la rotta su mc-router a caldo (via API), senza riavviare il router
+      await syncRoute(newServer);
 
       res.status(201).json(newServer);
     } catch (error) {

@@ -8,8 +8,34 @@ import { useCopyToClipboard } from '../lib/hooks/useCopyToClipboard';
 import { COMMON_COMMANDS, LOG_POLL_INTERVAL, SERVICE_SUBDOMAIN_PREFIXES, SERVICE_PROTOCOLS, SERVER_TYPES, DOCKER_IMAGES, RAM_OPTIONS } from '../lib/constants';
 import {
   Play, Square, Zap, Trash2, Edit3, Check, X, Copy, ExternalLink, Plus, Globe, Wifi,
-  ArrowDownToLine, Pause, RotateCw, Users
+  ArrowDownToLine, Pause, RotateCw, Users, ChevronDown, ChevronUp, Loader
 } from 'lucide-react';
+
+// Proprietà più comuni di server.properties, mostrate con controlli dedicati.
+// Le altre chiavi presenti nel file finiscono nella sezione "Avanzate".
+const COMMON_PROPERTIES = [
+  { key: 'motd', label: 'MOTD', type: 'text' },
+  { key: 'difficulty', label: 'Difficoltà', type: 'select', options: ['peaceful', 'easy', 'normal', 'hard'] },
+  { key: 'gamemode', label: 'Modalità di Gioco', type: 'select', options: ['survival', 'creative', 'adventure', 'spectator'] },
+  { key: 'max-players', label: 'Giocatori Max', type: 'number' },
+  { key: 'pvp', label: 'PvP', type: 'boolean' },
+  { key: 'hardcore', label: 'Hardcore', type: 'boolean' },
+  { key: 'white-list', label: 'Whitelist', type: 'boolean' },
+  { key: 'online-mode', label: 'Online Mode (verifica account)', type: 'boolean' },
+  { key: 'allow-flight', label: 'Consenti Volo', type: 'boolean' },
+  { key: 'spawn-protection', label: 'Protezione Spawn (raggio)', type: 'number' },
+  { key: 'view-distance', label: 'View Distance', type: 'number' },
+  { key: 'simulation-distance', label: 'Simulation Distance', type: 'number' },
+  { key: 'level-seed', label: 'Seed', type: 'text' },
+  { key: 'level-name', label: 'Nome Mondo', type: 'text' },
+];
+
+// Deduce il tipo di input più adatto per una chiave non "comune"
+function inferPropertyType(value) {
+  if (value === 'true' || value === 'false') return 'boolean';
+  if (value !== '' && value !== undefined && value !== null && !Number.isNaN(Number(value))) return 'number';
+  return 'text';
+}
 
 export default function ServerDetail({ server, onUpdate, onDelete, socket }) {
   const { mcDomain, baseDomain } = useConfig();
@@ -43,13 +69,75 @@ export default function ServerDetail({ server, onUpdate, onDelete, socket }) {
     }
   }, [server.id]);
 
+  // Server Properties (file server.properties, separato dalla configurazione JSON del server)
+  const [serverProperties, setServerProperties] = useState(null);
+  const [propertiesLoading, setPropertiesLoading] = useState(false);
+  const [isEditingProperties, setIsEditingProperties] = useState(false);
+  const [editedProperties, setEditedProperties] = useState({});
+  const [propertiesSaving, setPropertiesSaving] = useState(false);
+  const [showAdvancedProperties, setShowAdvancedProperties] = useState(false);
+
+  const loadProperties = useCallback(async () => {
+    setPropertiesLoading(true);
+    try {
+      const res = await fetch(`/api/servers/${server.id}/properties`);
+      if (res.ok) {
+        const data = await res.json();
+        setServerProperties(data.properties || {});
+      }
+    } catch (error) {
+      console.error('Errore caricamento server.properties:', error);
+    } finally {
+      setPropertiesLoading(false);
+    }
+  }, [server.id]);
+
+  const startEditingProperties = () => {
+    setEditedProperties({ ...serverProperties });
+    setIsEditingProperties(true);
+  };
+
+  const cancelEditingProperties = () => {
+    setIsEditingProperties(false);
+    setEditedProperties({});
+  };
+
+  const updateProperty = (key, value) => {
+    setEditedProperties(prev => ({ ...prev, [key]: value }));
+  };
+
+  const saveProperties = async () => {
+    setPropertiesSaving(true);
+    try {
+      const res = await fetch(`/api/servers/${server.id}/properties`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ properties: editedProperties })
+      });
+      if (res.ok) {
+        setServerProperties(editedProperties);
+        setIsEditingProperties(false);
+      } else {
+        const data = await res.json().catch(() => ({}));
+        alert(data.error || 'Errore nel salvataggio di server.properties');
+      }
+    } catch (error) {
+      alert('Errore nel salvataggio di server.properties');
+    } finally {
+      setPropertiesSaving(false);
+    }
+  };
+
   useEffect(() => {
     setLogs([]);
+    setServerProperties(null);
+    setIsEditingProperties(false);
+    loadProperties();
     setActiveTab('overview');
     setAutoScroll(true); // Reset auto-scroll when server changes
     // Carica log storici sempre (anche se il server è offline)
     loadHistoricalLogs();
-  }, [server.id, loadHistoricalLogs]);
+  }, [server.id, loadHistoricalLogs, loadProperties]);
 
   useEffect(() => {
     if (!socket) return;
@@ -902,6 +990,146 @@ export default function ServerDetail({ server, onUpdate, onDelete, socket }) {
                   </div>
                 )}
               </div>
+            </div>
+
+            {/* Server Properties section */}
+            <div className="detail-section">
+              <div className="detail-section-header">
+                <h3>Server Properties</h3>
+                {!propertiesLoading && serverProperties && (
+                  !isEditingProperties ? (
+                    <button onClick={startEditingProperties} className="btn btn-primary btn-sm">
+                      <Edit3 size={16} /> Modifica
+                    </button>
+                  ) : (
+                    <div className="detail-actions-group">
+                      <button onClick={saveProperties} className="btn btn-success btn-sm" disabled={propertiesSaving}>
+                        {propertiesSaving ? <Loader size={16} className="spin" /> : <Check size={16} />} Salva
+                      </button>
+                      <button onClick={cancelEditingProperties} className="btn btn-secondary btn-sm" disabled={propertiesSaving}>
+                        <X size={16} /> Annulla
+                      </button>
+                    </div>
+                  )
+                )}
+              </div>
+
+              {propertiesLoading ? (
+                <div className="value" style={{ opacity: 0.6 }}>Caricamento server.properties...</div>
+              ) : !serverProperties || Object.keys(serverProperties).length === 0 ? (
+                <div className="value" style={{ opacity: 0.6 }}>
+                  <em>server.properties non ancora disponibile — avvia il server almeno una volta per generarlo.</em>
+                </div>
+              ) : (
+                <>
+                  {isEditingProperties && (
+                    <small style={{ opacity: 0.6, display: 'block', marginBottom: '10px' }}>
+                      Le modifiche vengono scritte su server.properties ma richiedono un riavvio del server per essere applicate.
+                    </small>
+                  )}
+                  <div className="detail-grid">
+                    {COMMON_PROPERTIES.map(({ key, label, type, options }) => {
+                      const source = isEditingProperties ? editedProperties : serverProperties;
+                      const value = source[key];
+                      return (
+                        <div className="detail-item" key={key}>
+                          <label>{label}</label>
+                          {isEditingProperties ? (
+                            type === 'boolean' ? (
+                              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={value === 'true'}
+                                  onChange={(e) => updateProperty(key, e.target.checked ? 'true' : 'false')}
+                                />
+                                {value === 'true' ? 'Attivo' : 'Disattivo'}
+                              </label>
+                            ) : type === 'select' ? (
+                              <select
+                                className="value-input"
+                                value={value ?? options[0]}
+                                onChange={(e) => updateProperty(key, e.target.value)}
+                              >
+                                {options.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                              </select>
+                            ) : (
+                              <input
+                                type={type === 'number' ? 'number' : 'text'}
+                                className="value-input"
+                                value={value ?? ''}
+                                onChange={(e) => updateProperty(key, e.target.value)}
+                              />
+                            )
+                          ) : (
+                            <div className="value">
+                              {value === undefined || value === ''
+                                ? <em style={{ opacity: 0.5 }}>non impostato</em>
+                                : value}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {(() => {
+                    const commonKeys = new Set(COMMON_PROPERTIES.map(p => p.key));
+                    const source = isEditingProperties ? editedProperties : serverProperties;
+                    const advancedKeys = Object.keys(source).filter(k => !commonKeys.has(k)).sort();
+                    if (advancedKeys.length === 0) return null;
+
+                    return (
+                      <div style={{ marginTop: '14px' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setShowAdvancedProperties(!showAdvancedProperties)}
+                        >
+                          {showAdvancedProperties ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                          Altre proprietà ({advancedKeys.length})
+                        </button>
+
+                        {showAdvancedProperties && (
+                          <div className="detail-grid" style={{ marginTop: '10px' }}>
+                            {advancedKeys.map(key => {
+                              const value = source[key];
+                              const type = inferPropertyType(value);
+                              return (
+                                <div className="detail-item" key={key}>
+                                  <label>{key}</label>
+                                  {isEditingProperties ? (
+                                    type === 'boolean' ? (
+                                      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+                                        <input
+                                          type="checkbox"
+                                          checked={value === 'true'}
+                                          onChange={(e) => updateProperty(key, e.target.checked ? 'true' : 'false')}
+                                        />
+                                        {value === 'true' ? 'Attivo' : 'Disattivo'}
+                                      </label>
+                                    ) : (
+                                      <input
+                                        type={type === 'number' ? 'number' : 'text'}
+                                        className="value-input"
+                                        value={value ?? ''}
+                                        onChange={(e) => updateProperty(key, e.target.value)}
+                                      />
+                                    )
+                                  ) : (
+                                    <div className="value" style={{ wordBreak: 'break-all' }}>
+                                      {value === '' ? <em style={{ opacity: 0.5 }}>vuoto</em> : value}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
             </div>
 
             {/* Java Arguments section */}

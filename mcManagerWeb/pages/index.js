@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
+import { Menu } from 'lucide-react';
 import { io } from 'socket.io-client';
 import Sidebar from '../components/Sidebar';
 import ServerDetail from '../components/ServerDetail';
 import SystemStats from '../components/SystemStats';
 import CreateServerModal from '../components/CreateServerModal';
+import CurseForgeKeyModal from '../components/CurseForgeKeyModal';
 
 let socket;
 
@@ -12,8 +14,10 @@ export default function Home() {
   const [selectedServer, setSelectedServer] = useState(null);
   const [showSystemStats, setShowSystemStats] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showCurseforgeKey, setShowCurseforgeKey] = useState(false);
   const [lastReload, setLastReload] = useState(new Date());
   const [mounted, setMounted] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   useEffect(() => {
     // Aggiorna timestamp hot reload
@@ -138,10 +142,21 @@ export default function Home() {
   };
 
   return (
-    <div className="App">
+    <div className={`App ${sidebarOpen ? 'sidebar-open' : ''}`}>
+      {/* Barra superiore (solo mobile) */}
+      <div className="mobile-topbar">
+        <button className="btn btn-icon btn-secondary" onClick={() => setSidebarOpen(true)} aria-label="Apri menu">
+          <Menu size={20} />
+        </button>
+        <span className="mobile-topbar-title">
+          {showSystemStats ? 'Stato sistema' : selectedServer ? selectedServer.name : 'Minecraft Manager'}
+        </span>
+      </div>
+      <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />
+
       {/* Timestamp hot reload overlay - solo client-side per evitare hydration error */}
       {mounted && (
-        <div style={{
+        <div className="reload-stamp" style={{
           position: 'fixed',
           top: '10px',
           left: '10px',
@@ -166,12 +181,13 @@ export default function Home() {
       <Sidebar
         servers={servers}
         selectedServer={selectedServer}
-        onSelectServer={(s) => { setSelectedServer(s); setShowSystemStats(false); }}
+        onSelectServer={(s) => { setSelectedServer(s); setShowSystemStats(false); setSidebarOpen(false); }}
         onDeleteServer={deleteServer}
         onRefresh={loadServers}
-        onNewServer={() => setShowCreateModal(true)}
-        onShowStats={() => { setShowSystemStats(true); setSelectedServer(null); }}
+        onNewServer={() => { setShowCreateModal(true); setSidebarOpen(false); }}
+        onShowStats={() => { setShowSystemStats(true); setSelectedServer(null); setSidebarOpen(false); }}
         showSystemStats={showSystemStats}
+        onShowCurseforgeKey={() => setShowCurseforgeKey(true)}
       />
 
       {showSystemStats ? (
@@ -197,6 +213,10 @@ export default function Home() {
           onClose={() => setShowCreateModal(false)}
           onCreate={createServer}
         />
+      )}
+
+      {showCurseforgeKey && (
+        <CurseForgeKeyModal onClose={() => setShowCurseforgeKey(false)} />
       )}
     </div>
   );

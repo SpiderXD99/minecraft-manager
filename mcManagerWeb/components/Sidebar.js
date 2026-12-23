@@ -1,9 +1,9 @@
-import { RefreshCw, Plus, Copy, Check, Activity } from 'lucide-react';
+import { RefreshCw, Plus, Copy, Check, Activity, KeyRound } from 'lucide-react';
 import { useConfig } from '../lib/config-context';
 import { getServerSubdomain } from '../lib/utils';
 import { useCopyToClipboard } from '../lib/hooks/useCopyToClipboard';
 
-function Sidebar({ servers, selectedServer, onSelectServer, onRefresh, onNewServer, onShowStats, showSystemStats }) {
+function Sidebar({ servers, selectedServer, onSelectServer, onRefresh, onNewServer, onShowStats, showSystemStats, onShowCurseforgeKey }) {
   const { mcDomain } = useConfig();
   const { copyToClipboard, isCopied } = useCopyToClipboard();
 
@@ -24,6 +24,9 @@ function Sidebar({ servers, selectedServer, onSelectServer, onRefresh, onNewServ
             title="Stato sistema"
           >
             <Activity size={18} />
+          </button>
+          <button className="btn btn-icon btn-secondary" onClick={onShowCurseforgeKey} title="Chiave API CurseForge">
+            <KeyRound size={18} />
           </button>
           <button className="btn btn-primary sidebar-btn-flex" onClick={onNewServer}>
             <Plus size={18} /> Nuovo

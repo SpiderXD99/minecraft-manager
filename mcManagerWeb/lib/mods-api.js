@@ -3,10 +3,16 @@
 // CurseForge: Requires API key (via Docker secret or env variable)
 
 const fs = require('fs');
+const path = require('path');
 
 const MODRINTH_API = 'https://api.modrinth.com/v2';
 const CURSEFORGE_API = 'https://api.curseforge.com/v1';
 const MINECRAFT_GAME_ID = 432; // CurseForge game ID for Minecraft
+const CURSEFORGE_KEY_PATH = path.join(
+  process.env.PROJECT_ROOT || path.join(process.cwd(), '..'),
+  'secrets',
+  'curseforge_api_key'
+);
 
 // Read CurseForge API key from Docker secret or env variable
 function getCurseforgeApiKey() {
@@ -352,7 +358,7 @@ async function getDownloadUrl(source, projectId, versionId) {
 async function searchMods(query, options = {}) {
   const { source = 'both', ...searchOptions } = options;
 
-  const results = { mods: [], total: 0 };
+  const results = { mods: [], total: 0, sourceErrors: {} };
 
   try {
     if (source === 'modrinth' || source === 'both') {
@@ -362,6 +368,7 @@ async function searchMods(query, options = {}) {
     }
   } catch (error) {
     console.error('Modrinth search error:', error.message);
+    results.sourceErrors.modrinth = error.message;
   }
 
   try {
@@ -372,6 +379,7 @@ async function searchMods(query, options = {}) {
     }
   } catch (error) {
     console.error('CurseForge search error:', error.message);
+    results.sourceErrors.curseforge = error.message;
   }
 
   // Sort by downloads if both sources were used
@@ -407,6 +415,30 @@ async function getModDetails(source, projectId) {
 // Check if CurseForge API is configured
 function isCurseforgeConfigured() {
   return !!getCurseforgeApiKey();
+}
+
+// Salva la chiave CurseForge nel file secret del progetto (persistente tra riavvii).
+// Il file viene riscritto IN PLACE: il container monta /run/secrets/curseforge_api_key
+// come bind mount di quel file, quindi un rename/scrittura atomica staccherebbe il mount.
+async function setCurseforgeApiKey(rawKey) {
+  const key = typeof rawKey === 'string' ? rawKey.trim() : '';
+  if (!key || /\s/.test(key)) {
+    throw new Error('Chiave non valida');
+  }
+
+  // Verifica la chiave prima di salvarla (il messaggio di errore non include mai la chiave).
+  // Usa la ricerca mod: /games/{id} risponde 403 anche con chiavi valide.
+  const check = await fetch(`${CURSEFORGE_API}/mods/search?gameId=${MINECRAFT_GAME_ID}&pageSize=1`, {
+    headers: { 'x-api-key': key, Accept: 'application/json' }
+  });
+  if (check.status === 401 || check.status === 403) {
+    throw new Error('Chiave CurseForge non valida');
+  }
+  if (!check.ok) {
+    throw new Error(`Verifica CurseForge fallita (${check.status})`);
+  }
+
+  fs.writeFileSync(CURSEFORGE_KEY_PATH, `${key}\n`, { mode: 0o664 });
 }
 
 // Get dependencies for a Modrinth version
@@ -506,6 +538,7 @@ module.exports = {
   getModVersions,
   getModDetails,
   isCurseforgeConfigured,
+  setCurseforgeApiKey,
   getDependencies,
   getLatestVersion
 };

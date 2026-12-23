@@ -28,6 +28,9 @@ function CreateServerModal({ onClose, onCreate }) {
       .catch(() => {});
   }, []);
 
+  // Info rilevate automaticamente dalla versione del modpack selezionata
+  const [detectedInfo, setDetectedInfo] = useState(null);
+
   // Modpack state
   const [isModpackMode, setIsModpackMode] = useState(false);
   const [modpackSearch, setModpackSearch] = useState('');
@@ -111,6 +114,70 @@ function CreateServerModal({ onClose, onCreate }) {
       searchModpacks();
     }
   };
+
+  // Estrae la versione Minecraft "pulita" da un elenco di gameVersions
+  // (su CurseForge l'array contiene anche il nome del loader, es. "Forge", "Client")
+  const extractMinecraftVersion = (gameVersions) => {
+    if (!gameVersions || gameVersions.length === 0) return null;
+    return gameVersions.find(v => /^\d+\.\d+(\.\d+)?$/.test(v)) || null;
+  };
+
+  // Mappa il loader del modpack al tipo di server supportato da itzg/minecraft-server
+  const LOADER_TO_SERVER_TYPE = { forge: 'forge', neoforge: 'neoforge', fabric: 'fabric', quilt: 'fabric' };
+  const extractServerType = (loaders) => {
+    if (!loaders || loaders.length === 0) return null;
+    for (const loader of loaders) {
+      const mapped = LOADER_TO_SERVER_TYPE[String(loader).toLowerCase()];
+      if (mapped) return mapped;
+    }
+    return null;
+  };
+
+  // Versione Java consigliata in base alla versione Minecraft (stesse soglie mostrate nel selettore Java qui sotto)
+  const recommendedJavaVersion = (mcVersion) => {
+    if (!mcVersion) return null;
+    const parts = mcVersion.split('.').map(n => parseInt(n, 10));
+    if (parts[0] !== 1 || Number.isNaN(parts[1])) return null;
+    const minor = parts[1];
+    if (minor <= 12) return '8';
+    if (minor <= 16) return '11';
+    if (minor <= 19) return '17';
+    return '21';
+  };
+
+  // Stima la RAM in base alla dimensione del file del modpack: Modrinth/CurseForge non
+  // espongono una "RAM consigliata" ufficiale, quindi è solo un'euristica sulla dimensione.
+  const estimateRamFromFileSize = (bytes) => {
+    if (!bytes) return null;
+    const mb = bytes / (1024 * 1024);
+    if (mb < 60) return { minRam: 2048, maxRam: 4096 };
+    if (mb < 150) return { minRam: 3072, maxRam: 6144 };
+    if (mb < 300) return { minRam: 4096, maxRam: 8192 };
+    if (mb < 500) return { minRam: 6144, maxRam: 10240 };
+    return { minRam: 8192, maxRam: 12288 };
+  };
+
+  // Quando cambia la versione del modpack selezionata (o arrivano le versioni disponibili),
+  // rileva automaticamente versione MC, tipo server, versione Java e stima la RAM
+  useEffect(() => {
+    if (!isModpackMode) return;
+    const versionInfo = selectedModpackVersion || modpackVersions[0];
+    if (!versionInfo) { setDetectedInfo(null); return; }
+
+    const mcVersion = extractMinecraftVersion(versionInfo.gameVersions);
+    const serverType = extractServerType(versionInfo.loaders);
+    const javaVersion = recommendedJavaVersion(mcVersion);
+    const ramEstimate = estimateRamFromFileSize(versionInfo.fileSize);
+
+    setFormData(prev => ({
+      ...prev,
+      ...(mcVersion ? { minecraftVersion: mcVersion } : {}),
+      ...(serverType ? { serverType } : {}),
+      ...(javaVersion ? { javaVersion } : {}),
+      ...(ramEstimate || {})
+    }));
+    setDetectedInfo({ mcVersion, serverType, javaVersion, ramEstimate, fileSize: versionInfo.fileSize });
+  }, [selectedModpackVersion, modpackVersions, isModpackMode]);
 
   const selectModpack = async (modpack) => {
     setSelectedModpack(modpack);
@@ -331,8 +398,23 @@ function CreateServerModal({ onClose, onCreate }) {
                         {selectedModpackVersion?.source === 'curseforge' && (
                           <div style={{ fontSize: '12px', marginTop: '5px', opacity: 0.8 }}>
                             {selectedModpackVersion.serverPackFileId
-                              ? '✓ Server Pack disponibile — il file ID verrà salvato per riferimento'
-                              : '⚠ Nessun Server Pack — alcune mod client potrebbero essere escluse automaticamente'}
+                              ? '✓ Server Pack disponibile — installabile dalla tab Mod dopo la creazione'
+                              : '⚠ Nessun Server Pack — alcune mod client verranno escluse automaticamente'}
+                          </div>
+                        )}
+                        {detectedInfo && (
+                          <div className="modpack-detected-info">
+                            {detectedInfo.mcVersion && <span>MC <strong>{detectedInfo.mcVersion}</strong></span>}
+                            {detectedInfo.serverType && (
+                              <span> • Loader <strong>{serverTypes.find(t => t.id === detectedInfo.serverType)?.name || detectedInfo.serverType}</strong></span>
+                            )}
+                            {detectedInfo.javaVersion && <span> • Java <strong>{detectedInfo.javaVersion}</strong> consigliato</span>}
+                            {detectedInfo.ramEstimate && (
+                              <span> • RAM stimata dalla dimensione del pack: <strong>{detectedInfo.ramEstimate.minRam / 1024}-{detectedInfo.ramEstimate.maxRam / 1024} GB</strong></span>
+                            )}
+                            {!detectedInfo.mcVersion && !detectedInfo.serverType && (
+                              <span>Nessuna informazione rilevabile da questa versione — controlla i campi Java/RAM qui sotto</span>
+                            )}
                           </div>
                         )}
                       </>

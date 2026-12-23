@@ -3,7 +3,8 @@ import {
   Search, Download, Trash2, RefreshCw, Check, X, Loader,
   Package, Power, PowerOff, ArrowUpCircle, ExternalLink,
   Box, Puzzle, ChevronDown, AlertCircle, SlidersHorizontal,
-  ArrowDownWideNarrow, Calendar, Type, Link2, ArrowUpDown
+  ArrowDownWideNarrow, Calendar, Type, Link2, ArrowUpDown, EyeOff,
+  Server, CheckCircle2
 } from 'lucide-react';
 
 export default function ModsManager({ serverId, serverType, minecraftVersion, modpack, onUpdate }) {
@@ -13,6 +14,7 @@ export default function ModsManager({ serverId, serverType, minecraftVersion, mo
   // Source filter
   const [source, setSource] = useState('modrinth'); // 'modrinth', 'curseforge', 'both'
   const [curseforgeAvailable, setCurseforgeAvailable] = useState(false);
+  const [sourceErrors, setSourceErrors] = useState({});
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -76,6 +78,19 @@ export default function ModsManager({ serverId, serverType, minecraftVersion, mo
   const [modpackVersionsMap, setModpackVersionsMap] = useState({}); // { [id]: versions[] }
   const [modpackVersionsLoading, setModpackVersionsLoading] = useState({}); // { [id]: bool }
   const [selectedVersionMap, setSelectedVersionMap] = useState({}); // { [id]: version object | null }
+
+  // Excluded mods state (CurseForge modpacks only)
+  const [excludedMods, setExcludedMods] = useState([]);
+  const [excludedModsLoading, setExcludedModsLoading] = useState(false);
+  const [excludedModsLoaded, setExcludedModsLoaded] = useState(false);
+
+  // Server pack installation state
+  const [spInstalling, setSpInstalling] = useState(false);
+  const [spPhase, setSpPhase] = useState('');
+  const [spMessage, setSpMessage] = useState('');
+  const [spProgress, setSpProgress] = useState(0);
+  const [spTotal, setSpTotal] = useState(0);
+  const [spError, setSpError] = useState(null);
 
   // Determine project type based on server type
   const projectType = ['paper', 'spigot', 'purpur', 'velocity', 'waterfall'].includes(serverType)
@@ -195,6 +210,7 @@ export default function ModsManager({ serverId, serverType, minecraftVersion, mo
       const res = await fetch(`/api/mods/search?${params}`);
       const data = await res.json();
       setSearchResults(data.mods || []);
+      setSourceErrors(data.sourceErrors || {});
       setCurseforgeAvailable(data.curseforgeAvailable || false);
     } catch (error) {
       console.error('Error searching mods:', error);
@@ -688,6 +704,66 @@ export default function ModsManager({ serverId, serverType, minecraftVersion, mo
     }
   };
 
+  const loadExcludedMods = async () => {
+    if (!modpack || modpack.source !== 'curseforge') return;
+    setExcludedModsLoading(true);
+    try {
+      const res = await fetch(`/api/servers/${serverId}/excluded-mods`);
+      const data = await res.json();
+      setExcludedMods(data.excluded || []);
+      setExcludedModsLoaded(true);
+    } catch {
+      setExcludedMods([]);
+    } finally {
+      setExcludedModsLoading(false);
+    }
+  };
+
+  const installServerPack = async () => {
+    if (!confirm('Il download del server pack richiede ~1.5 GB e diversi minuti. Continuare?')) return;
+    setSpInstalling(true);
+    setSpError(null);
+    setSpPhase('init');
+    setSpMessage('Avvio installazione...');
+    setSpProgress(0);
+    setSpTotal(0);
+
+    try {
+      const res = await fetch(`/api/servers/${serverId}/install-server-pack`, { method: 'POST' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop();
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          try {
+            const event = JSON.parse(line.slice(6));
+            if (event.error) { setSpError(event.error); setSpInstalling(false); return; }
+            if (event.phase) setSpPhase(event.phase);
+            if (event.message) setSpMessage(event.message);
+            if (event.progress !== undefined) setSpProgress(event.progress);
+            if (event.total !== undefined) setSpTotal(event.total);
+            if (event.phase === 'done') {
+              setSpInstalling(false);
+              if (onUpdate) onUpdate();
+            }
+          } catch {}
+        }
+      }
+    } catch (err) {
+      setSpError(err.message);
+      setSpInstalling(false);
+    }
+  };
+
   const removeModpack = async () => {
     if (!confirm('Rimuovere il modpack? Il server tornerà alla configurazione normale. Richiederà un riavvio.')) return;
     setRemovingModpack(true);
@@ -834,6 +910,19 @@ export default function ModsManager({ serverId, serverType, minecraftVersion, mo
               <span className="mods-results-count">
                 {getDisplayResults().length} risultati
               </span>
+            </div>
+          )}
+
+          {(sourceErrors.curseforge || sourceErrors.modrinth) && (
+            <div style={{ margin: '0.5rem 1rem', padding: '0.6rem 0.8rem', borderRadius: 6, background: '#3b2a12', border: '1px solid #8a5a14', color: '#f5c26b', fontSize: 13 }}>
+              {sourceErrors.curseforge && (
+                <div>
+                  CurseForge non ha risposto: {/40[13]/.test(sourceErrors.curseforge)
+                    ? 'la chiave API è stata rifiutata (scaduta o non valida). Inseriscine una nuova con il pulsante chiave nella sidebar.'
+                    : sourceErrors.curseforge}
+                </div>
+              )}
+              {sourceErrors.modrinth && <div>Modrinth non ha risposto: {sourceErrors.modrinth}</div>}
             </div>
           )}
 
@@ -1202,6 +1291,110 @@ export default function ModsManager({ serverId, serverType, minecraftVersion, mo
             <div className="modpack-empty-banner">
               <Box size={20} />
               <span>Nessun modpack installato. Cerca e installa un modpack qui sotto.</span>
+            </div>
+          )}
+
+          {/* Server pack section (CurseForge only) */}
+          {modpack && modpack.source === 'curseforge' && (
+            modpack.useServerPack ? (
+              <div className="sp-active-banner">
+                <CheckCircle2 size={16} />
+                <span>
+                  <strong>Server Pack attivo</strong>
+                  {modpack.forgeVersion && ` — Forge ${modpack.forgeVersion}`}
+                  {' '}<span style={{ opacity: 0.6, fontSize: 12 }}>Tutte le mod sono pre-installate dal server pack.</span>
+                </span>
+              </div>
+            ) : modpack.serverPackFileId ? (
+              <div className="sp-available-section">
+                <div className="sp-available-header">
+                  <Server size={15} />
+                  <div>
+                    <strong>Server Pack disponibile</strong>
+                    <span style={{ fontSize: 12, opacity: 0.6, marginLeft: 6 }}>
+                      Scarica il pack pre-assemblato (~1.5 GB) invece di scaricare le mod una per una
+                    </span>
+                  </div>
+                </div>
+
+                {spError && (
+                  <div className="sp-error">{spError}</div>
+                )}
+
+                {spInstalling ? (
+                  <div className="sp-progress-wrap">
+                    <div className="sp-progress-label">
+                      <Loader size={13} className="spin" />
+                      <span>{spMessage}</span>
+                    </div>
+                    {spTotal > 0 && (
+                      <div className="sp-progress-bar">
+                        <div
+                          className="sp-progress-fill"
+                          style={{ width: `${Math.min(100, Math.round(spProgress / spTotal * 100))}%` }}
+                        />
+                      </div>
+                    )}
+                    {spPhase === 'download' && spTotal > 0 && (
+                      <div className="sp-progress-numbers">
+                        {(spProgress / 1024 / 1024).toFixed(0)} MB / {(spTotal / 1024 / 1024).toFixed(0)} MB
+                        {' '}({Math.min(100, Math.round(spProgress / spTotal * 100))}%)
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <button className="btn btn-primary sp-install-btn" onClick={installServerPack}>
+                    <Download size={14} />
+                    Installa Server Pack
+                  </button>
+                )}
+              </div>
+            ) : null
+          )}
+
+          {/* Excluded mods section (CurseForge client pack only, not needed with server pack) */}
+          {modpack && modpack.source === 'curseforge' && !modpack.useServerPack && (
+            <div className="excluded-mods-section">
+              <div className="excluded-mods-header">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <EyeOff size={16} />
+                  <strong>Mod escluse durante il download</strong>
+                  <span style={{ fontSize: 12, opacity: 0.5 }}>(client-only, non scaricabili via API)</span>
+                </div>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={loadExcludedMods}
+                  disabled={excludedModsLoading}
+                >
+                  {excludedModsLoading ? <Loader size={13} className="spin" /> : <RefreshCw size={13} />}
+                  {excludedModsLoaded ? 'Aggiorna' : 'Carica lista'}
+                </button>
+              </div>
+
+              {excludedModsLoaded && (
+                excludedMods.length === 0 ? (
+                  <div className="excluded-mods-empty">
+                    Nessuna mod esclusa trovata nei log del container.
+                  </div>
+                ) : (
+                  <div className="excluded-mods-list">
+                    {excludedMods.map(mod => (
+                      <div key={mod.slug} className="excluded-mod-row">
+                        <span className="excluded-mod-name">{mod.name}</span>
+                        <a
+                          href={mod.curseforgeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="excluded-mod-link"
+                        >
+                          <ExternalLink size={13} />
+                          Scarica da CurseForge
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                )
+              )}
             </div>
           )}
 

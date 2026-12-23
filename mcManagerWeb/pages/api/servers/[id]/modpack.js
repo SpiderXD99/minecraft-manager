@@ -1,5 +1,4 @@
 const { readConfig, saveConfig, generateDockerCompose } = require('../../../../lib/docker-server-manager');
-const { updateDockerComposeMappings } = require('../../../../lib/mc-router-config');
 
 export default async function handler(req, res) {
   const { id } = req.query;
@@ -34,7 +33,6 @@ export default async function handler(req, res) {
 
       // Rigenera docker-compose con env vars modpack
       await generateDockerCompose(id, config[index]);
-      await updateDockerComposeMappings(config);
 
       res.status(200).json({
         server: config[index],
@@ -52,7 +50,6 @@ export default async function handler(req, res) {
 
       // Rigenera docker-compose senza modpack
       await generateDockerCompose(id, config[index]);
-      await updateDockerComposeMappings(config);
 
       res.status(200).json({
         server: config[index],

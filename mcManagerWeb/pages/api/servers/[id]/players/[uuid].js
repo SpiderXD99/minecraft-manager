@@ -1,5 +1,6 @@
 const fs = require('fs').promises;
 const path = require('path');
+const { playerDir, hasPlayerData } = require('../../../../../lib/player-dirs');
 const { readConfig, SERVERS_DIR } = require('../../../../../lib/docker-server-manager');
 const { parseNbtFile, extractPlayerData } = require('../../../../../lib/nbt-parser');
 
@@ -10,8 +11,7 @@ async function findWorldDir(serverId) {
 
   for (const name of candidates) {
     try {
-      await fs.access(path.join(serverDir, name, 'playerdata'));
-      return name;
+      if (await hasPlayerData(path.join(serverDir, name))) return name;
     } catch {}
   }
 
@@ -20,8 +20,7 @@ async function findWorldDir(serverId) {
     for (const entry of entries) {
       if (entry.isDirectory()) {
         try {
-          await fs.access(path.join(serverDir, entry.name, 'playerdata'));
-          return entry.name;
+          if (await hasPlayerData(path.join(serverDir, entry.name))) return entry.name;
         } catch {}
       }
     }
@@ -78,11 +77,11 @@ export default async function handler(req, res) {
       : uuid.toLowerCase();
 
     // Parse player NBT data - try dashed UUID first (standard MC format), then clean
-    let nbtPath = path.join(serverDataDir, worldDir, 'playerdata', `${dashedUuid}.dat`);
+    let nbtPath = path.join(await playerDir(path.join(serverDataDir, worldDir), 'playerdata'), `${dashedUuid}.dat`);
     try {
       await fs.access(nbtPath);
     } catch {
-      nbtPath = path.join(serverDataDir, worldDir, 'playerdata', `${cleanUuid}.dat`);
+      nbtPath = path.join(await playerDir(path.join(serverDataDir, worldDir), 'playerdata'), `${cleanUuid}.dat`);
     }
     let playerData = null;
     try {
@@ -96,7 +95,7 @@ export default async function handler(req, res) {
     // Read stats (plain JSON)
     let stats = null;
     try {
-      const statsPath = path.join(serverDataDir, worldDir, 'stats', `${dashedUuid}.json`);
+      const statsPath = path.join(await playerDir(path.join(serverDataDir, worldDir), 'stats'), `${dashedUuid}.json`);
       const statsData = await fs.readFile(statsPath, 'utf8');
       const parsed = JSON.parse(statsData);
       // Simplify stats structure
@@ -156,7 +155,7 @@ export default async function handler(req, res) {
     // Read advancements
     let advancements = null;
     try {
-      const advPath = path.join(serverDataDir, worldDir, 'advancements', `${dashedUuid}.json`);
+      const advPath = path.join(await playerDir(path.join(serverDataDir, worldDir), 'advancements'), `${dashedUuid}.json`);
       const advData = await fs.readFile(advPath, 'utf8');
       const parsed = JSON.parse(advData);
 

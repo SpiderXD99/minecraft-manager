@@ -2,7 +2,7 @@ const fs = require('fs').promises;
 const path = require('path');
 const { readConfig, saveConfig, removeServer, generateDockerCompose, applyDockerCompose, SERVERS_DIR } = require('../../../lib/docker-server-manager');
 const { getIO } = require('../../../lib/socket');
-const { updateDockerComposeMappings } = require('../../../lib/mc-router-config');
+const { syncRoute, removeRoute } = require('../../../lib/mc-router-config');
 
 export default async function handler(req, res) {
   const { id } = req.query;
@@ -29,7 +29,14 @@ export default async function handler(req, res) {
       let restarted = false;
       if (needsRegenerate) {
         await generateDockerCompose(id, config[index]);
-        await updateDockerComposeMappings(config);
+
+        // Se il subdomain è cambiato, l'hostname su mc-router cambia:
+        // rimuovi la vecchia rotta prima di aggiungere la nuova
+        if (updates.subdomain !== undefined && oldServer.subdomain !== config[index].subdomain) {
+          await removeRoute(oldServer);
+        }
+        await syncRoute(config[index]);
+
         restarted = await applyDockerCompose(id);
       }
 
@@ -51,11 +58,14 @@ export default async function handler(req, res) {
 
       // Rimuovi dalla configurazione
       const config = await readConfig();
+      const serverToDelete = config.find(s => s.id === id);
       const newConfig = config.filter(s => s.id !== id);
       await saveConfig(newConfig);
 
-      // Aggiorna configurazione mc-router
-      await updateDockerComposeMappings(newConfig);
+      // Rimuove la rotta da mc-router a caldo (via API), senza riavviare il router
+      if (serverToDelete) {
+        await removeRoute(serverToDelete);
+      }
 
       // Elimina directory dei dati
       const serverDir = path.join(SERVERS_DIR, id);

@@ -29,10 +29,20 @@ async function saveModsMetadata(serverId, metadata) {
 // Get mod folder path for a server (inside minecraft-server subdirectory)
 async function getModFolder(serverId, serverType) {
   const folderName = MOD_FOLDER_MAP[serverType] || 'mods';
-  const modFolder = path.join(SERVERS_DIR, serverId, 'minecraft-server', folderName);
+  const minecraftDataDir = path.join(SERVERS_DIR, serverId, 'minecraft-server');
+  const modFolder = path.join(minecraftDataDir, folderName);
 
   // Ensure the folder exists
   await fs.mkdir(modFolder, { recursive: true });
+
+  // Il manager gira come root nel suo container, ma il container del server Minecraft
+  // scarica/scrive le mod come utente non privilegiato (uid 1000): se la cartella
+  // viene creata da qui resterebbe di proprietà di root, bloccando i download con
+  // AccessDeniedException. Allinea l'owner a quello della dir dati del server.
+  try {
+    const { uid, gid } = await fs.stat(minecraftDataDir);
+    await fs.chown(modFolder, uid, gid);
+  } catch {}
 
   return modFolder;
 }

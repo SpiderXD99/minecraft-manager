@@ -3,7 +3,8 @@ const { promisify } = require('util');
 const fs = require('fs').promises;
 const fsSync = require('fs');
 const path = require('path');
-const { updateDockerComposeMappings } = require('./mc-router-config');
+const os = require('os');
+const { reconcileRoutes } = require('./mc-router-config');
 const { normalizeSubdomain } = require('./utils');
 const {
   DOCKER_IMAGES,
@@ -36,9 +37,9 @@ async function initialize() {
       await fs.writeFile(CONFIG_FILE, JSON.stringify([], null, 2));
     }
 
-    // Aggiorna mc-router mappings con i server esistenti
+    // Allinea le rotte di mc-router con i server esistenti (a caldo, via API)
     const config = await readConfig();
-    await updateDockerComposeMappings(config);
+    await reconcileRoutes(config);
 
     console.log('Docker Server Manager inizializzato');
   } catch (error) {
@@ -76,6 +77,44 @@ async function saveConfig(config) {
  */
 function getContainerName(serverId) {
   return `minecraft-server-${serverId}`;
+}
+
+/**
+ * Serializza le operazioni docker compose sullo stesso server.
+ * Due `docker compose up/stop/down` contemporanei sullo stesso progetto lasciano il
+ * container rinominato con un prefisso hash (`<hash>_minecraft-server-<id>`): il manager
+ * cerca il container per nome e lo vedrebbe come non avviato.
+ * La mappa sta su globalThis perché Next in dev carica questo modulo più volte
+ * (una istanza per route API) e un lock locale al modulo non basterebbe.
+ */
+function withServerLock(serverId, fn) {
+  const locks = (globalThis.__mcServerLocks = globalThis.__mcServerLocks || new Map());
+  const prev = locks.get(serverId) || Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  locks.set(serverId, next);
+  next
+    .catch(() => {})
+    .finally(() => { if (locks.get(serverId) === next) locks.delete(serverId); });
+  return next;
+}
+
+/**
+ * Rimuove i container orfani `<hash>_minecraft-server-<id>` rimasti da una ricreazione
+ * interrotta, così `docker compose up` riparte pulito e il container riprende il nome giusto.
+ */
+async function removeStaleContainers(serverId) {
+  const containerName = getContainerName(serverId);
+  try {
+    const { stdout } = await execAsync(`docker ps -a --filter "name=${containerName}" --format "{{.Names}}"`);
+    const stale = stdout.split('\n').map(n => n.trim())
+      .filter(n => n && n !== containerName && n.endsWith(`_${containerName}`));
+    for (const name of stale) {
+      console.warn(`[Docker] Rimuovo container orfano ${name}`);
+      await execAsync(`docker rm -f ${name}`);
+    }
+  } catch (error) {
+    console.error(`[Docker] Pulizia container orfani fallita per ${serverId}:`, error.message);
+  }
 }
 
 /**
@@ -259,20 +298,52 @@ async function generateDockerCompose(serverId, server) {
         }
       }
     } else if (server.modpack.source === 'curseforge') {
-      envVars.push('TYPE=AUTO_CURSEFORGE');
-      envVars.push(`CF_SLUG=${server.modpack.slug}`);
-      if (server.modpack.versionId) {
-        envVars.push(`CF_FILE_ID=${server.modpack.versionId}`);
+      if (server.modpack.useServerPack) {
+        // Server pack mode: mods already extracted to data dir, use Forge directly
+        envVars.push('TYPE=FORGE');
+        if (server.modpack.forgeVersion) {
+          envVars.push(`FORGE_VERSION=${server.modpack.forgeVersion}`);
+        }
+      } else {
+        // Client pack mode: mc-image-helper downloads mods from manifest
+        envVars.push('TYPE=AUTO_CURSEFORGE');
+        envVars.push(`CF_SLUG=${server.modpack.slug}`);
+        if (server.modpack.versionId) {
+          envVars.push(`CF_FILE_ID=${server.modpack.versionId}`);
+        }
+        // Use CF_API_KEY_FILE to read from Docker secret (avoids $ interpolation issues)
+        envVars.push('CF_API_KEY_FILE=/run/secrets/curseforge_api_key');
+        needsCfSecret = true;
+
+        // Alcuni mod non si dichiarano "client-only" su CurseForge ma crashano comunque
+        // il server dedicato (es. registrano keybinding lato client senza controllo
+        // dist). CF_EXCLUDE_MODS permette di escluderli esplicitamente dal download.
+        if (Array.isArray(server.modpack.excludeMods) && server.modpack.excludeMods.length > 0) {
+          envVars.push(`CF_EXCLUDE_MODS=${server.modpack.excludeMods.join(',')}`);
+        }
       }
-      // Use CF_API_KEY_FILE to read from Docker secret (avoids $ interpolation issues)
-      envVars.push('CF_API_KEY_FILE=/run/secrets/curseforge_api_key');
-      needsCfSecret = true;
     }
   } else {
     envVars.push(`TYPE=${serverType}`);
+    // Versione di Forge fissata a mano: senza, l'immagine usa la "recommended"
+    // (es. 1.18.2 -> 40.3.0), troppo vecchia per molti modpack (richiedono 40.3.12+).
+    if (serverType === 'FORGE' && server.forgeVersion) {
+      envVars.push(`FORGE_VERSION=${server.forgeVersion}`);
+    }
   }
 
   const envLines = envVars.map(v => `      - ${v}`).join('\n');
+
+  // Limite CPU: di default 90% dei core dell'host (override con server.cpuLimit, in core)
+  const cpuLimit = server.cpuLimit > 0
+    ? Number(server.cpuLimit)
+    : Math.max(1, Math.floor(os.cpus().length * 0.9 * 100) / 100);
+
+  // L'immagine itzg legge CF_API_KEY e non CF_API_KEY_FILE: il secret viene letto a runtime
+  // dall'entrypoint, così la chiave non finisce nel docker-compose.yml generato
+  const entrypointLines = needsCfSecret
+    ? `    entrypoint: ["/bin/sh", "-c", "export CF_API_KEY=$$(cat /run/secrets/curseforge_api_key) && exec /image/scripts/start"]\n`
+    : '';
 
   // Build secrets section if needed
   let secretsServiceSection = '';
@@ -299,11 +370,12 @@ secrets:
 ${exposeLines}
 ${udpPortsLines}    volumes:
       - ${hostPath}:/data
-    environment:
+${entrypointLines}    environment:
 ${envLines}
 ${secretsServiceSection}    networks:
       - minecraft-manager_default
     restart: unless-stopped
+    cpus: ${cpuLimit}
     labels:
 ${allLabels}
 
@@ -329,7 +401,7 @@ ${secretsTopSection}`;
  * @returns {Promise<void>}
  * @throws {Error} Se l'avvio fallisce
  */
-async function startServer(serverId, server, onLog) {
+async function startServerUnlocked(serverId, server, onLog) {
   try {
     const serverDir = path.join(SERVERS_DIR, serverId);
     const containerName = getContainerName(serverId);
@@ -341,6 +413,8 @@ async function startServer(serverId, server, onLog) {
     } catch {
       await generateDockerCompose(serverId, server);
     }
+
+    await removeStaleContainers(serverId);
 
     // Esegui docker compose up
     const { stderr } = await execAsync('docker compose up -d', {
@@ -436,7 +510,7 @@ function stopLogStreaming(serverId) {
  * @returns {Promise<boolean>} True se l'operazione ha successo
  * @throws {Error} Se lo stop fallisce
  */
-async function stopServer(serverId) {
+async function stopServerUnlocked(serverId) {
   try {
     const serverDir = path.join(SERVERS_DIR, serverId);
 
@@ -462,7 +536,7 @@ async function stopServer(serverId) {
  * @returns {Promise<boolean>} True se l'operazione ha successo
  * @throws {Error} Se il kill fallisce
  */
-async function killServer(serverId) {
+async function killServerUnlocked(serverId) {
   try {
     const serverDir = path.join(SERVERS_DIR, serverId);
 
@@ -494,7 +568,7 @@ async function killServer(serverId) {
  * @param {string} serverId - ID del server da rimuovere
  * @returns {Promise<boolean>} True se l'operazione ha successo
  */
-async function removeServer(serverId) {
+async function removeServerUnlocked(serverId) {
   try {
     const serverDir = path.join(SERVERS_DIR, serverId);
 
@@ -574,12 +648,13 @@ async function isServerRunning(serverId) {
  * Se il server è fermo non fa nulla (la nuova config verrà usata al prossimo Start).
  * @returns {boolean} true se il container è stato ricreato, false se era già fermo
  */
-async function applyDockerCompose(serverId) {
+async function applyDockerComposeUnlocked(serverId) {
   const running = await isServerRunning(serverId);
   if (!running) return false;
 
   const serverDir = path.join(SERVERS_DIR, serverId);
   try {
+    await removeStaleContainers(serverId);
     await execAsync('docker compose up -d', { cwd: serverDir });
     console.log(`[Config] Container ${serverId} ricreato con la nuova configurazione`);
     return true;
@@ -611,6 +686,14 @@ async function getServerLogs(serverId, lines = 500) {
     return [];
   }
 }
+
+
+// Wrapper pubblici: ogni operazione docker compose passa dal lock del server
+const startServer = (serverId, server, onLog) => withServerLock(serverId, () => startServerUnlocked(serverId, server, onLog));
+const stopServer = (serverId) => withServerLock(serverId, () => stopServerUnlocked(serverId));
+const killServer = (serverId) => withServerLock(serverId, () => killServerUnlocked(serverId));
+const removeServer = (serverId) => withServerLock(serverId, () => removeServerUnlocked(serverId));
+const applyDockerCompose = (serverId) => withServerLock(serverId, () => applyDockerComposeUnlocked(serverId));
 
 module.exports = {
   initialize,
